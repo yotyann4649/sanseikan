@@ -202,7 +202,14 @@ footer{border-top:1px solid var(--border);text-align:center;padding:20px;font-si
       </div>
       <div class="po-note">
         ※出生時刻を入力すると日柱をより正確に計算します。時刻が不明な場合は空欄のままで構いません。<br>
-        ※節入り前後（各月4〜8日頃）生まれの方は前後の干支になる場合があります。
+        ※日柱が変わるのは主に<b>23時〜深夜（子の刻）</b>生まれの場合です。それ以外の時刻では日柱は変わりません。<br>
+        ※節入り前後（各月4〜8日頃）生まれの方は実際の干支と異なる場合があります。その際は下の「上書き入力」をご利用ください。
+      </div>
+      <!-- 上書き入力（C案：任意） -->
+      <div style="margin-top:10px;display:flex;align-items:center;gap:8px">
+        <span style="font-size:10px;color:var(--muted);white-space:nowrap">日柱を直接入力（任意）：</span>
+        <input id="inp-pillar-override" class="po-input" type="text" placeholder="例：甲午" maxlength="2" style="max-width:90px" oninput="onOverrideInput()">
+        <span style="font-size:9px;color:var(--muted)">←正確な値がわかる場合のみ</span>
       </div>
     </div>
     <button class="run-btn" id="btn-run" onclick="runAnalysis()">✦ 性格分析を開始する</button>
@@ -479,22 +486,37 @@ function getSunSign(birth){
   const si=Math.floor(lon/30);
   return{sign:SIGNS[si],icon:SIGN_ICON[si],deg:Math.floor(lon%30)+1,idx:si};
 }
-function calcPillarAuto(birth, hour, min){
-  // 子の刻（23:00〜翌1:00未満）は翌日として計算
-  let d = new Date(birth);
-  if (hour !== '' && hour !== null && hour !== undefined) {
-    const h = parseInt(hour);
-    const m = parseInt(min) || 0;
-    // 23時以降は翌日扱い（子の刻=翌日の干支）
-    if (h === 23) {
-      d.setDate(d.getDate() + 1);
-    }
+// ── 万年暦オフセットデータ（1940〜2030）──
+// 各年1月1日の六十干支通番（甲子=0）
+const MANNEN = {"1940":39,"1941":45,"1942":50,"1943":55,"1944":0,"1945":6,"1946":11,"1947":16,"1948":21,"1949":27,"1950":32,"1951":37,"1952":42,"1953":48,"1954":53,"1955":58,"1956":3,"1957":9,"1958":14,"1959":19,"1960":24,"1961":30,"1962":35,"1963":40,"1964":45,"1965":51,"1966":56,"1967":1,"1968":6,"1969":12,"1970":17,"1971":22,"1972":27,"1973":33,"1974":38,"1975":43,"1976":48,"1977":54,"1978":59,"1979":4,"1980":9,"1981":15,"1982":20,"1983":25,"1984":30,"1985":36,"1986":41,"1987":46,"1988":51,"1989":57,"1990":2,"1991":7,"1992":12,"1993":18,"1994":23,"1995":28,"1996":33,"1997":39,"1998":44,"1999":49,"2000":54,"2001":0,"2002":5,"2003":10,"2004":15,"2005":21,"2006":26,"2007":31,"2008":36,"2009":42,"2010":47,"2011":52,"2012":57,"2013":3,"2014":8,"2015":13,"2016":18,"2017":24,"2018":29,"2019":34,"2020":39,"2021":45,"2022":50,"2023":55,"2024":0,"2025":6,"2026":11,"2027":16,"2028":21,"2029":27,"2030":32};
+const KANSHI60 = [];
+(()=>{const k=['甲','乙','丙','丁','戊','己','庚','辛','壬','癸'],s=['子','丑','寅','卯','辰','巳','午','未','申','酉','戌','亥'];for(let i=0;i<60;i++)KANSHI60.push(k[i%10]+s[i%12]);})();
+
+// 年始からの経過日数を計算（グレゴリオ暦）
+function dayOfYear(y, m, d) {
+  const start = new Date(y, 0, 1);
+  const target = new Date(y, m-1, d);
+  return Math.round((target - start) / 86400000);
+}
+
+function calcPillarAuto(birth, hour, min) {
+  const parts = birth.split('-');
+  let y = parseInt(parts[0]);
+  let m = parseInt(parts[1]);
+  let d = parseInt(parts[2]);
+
+  // 子の刻（23時〜）は翌日の干支
+  if (hour !== '' && hour !== undefined && hour !== null && parseInt(hour) === 23) {
+    const next = new Date(y, m-1, d+1);
+    y = next.getFullYear(); m = next.getMonth()+1; d = next.getDate();
   }
-  const base = new Date(2000, 0, 1);
-  const diff = Math.floor((d - base) / 86400000);
-  let ki = diff % 10; if(ki < 0) ki += 10;
-  let si = (diff + 10) % 12; if(si < 0) si += 12;
-  return { kan: JUKKAN[ki], shi: JUNISHI[si], pillar: JUKKAN[ki] + JUNISHI[si] };
+
+  const offset = MANNEN[String(y)];
+  if (offset === undefined) return { kan:'—', shi:'—', pillar:'（範囲外）' };
+  const doy = dayOfYear(y, m, d);
+  const num = (offset + doy) % 60;
+  const pillar = KANSHI60[num];
+  return { kan: pillar[0], shi: pillar[1], pillar };
 }
 function getLp(birth){return reduce([...birth.replace(/\D/g,'')].map(Number).reduce((a,b)=>a+b,0));}
 function getPY(birth){
@@ -542,6 +564,25 @@ function toggleCard(el){
 
 // ═══════════════════════════
 // MAIN
+function onOverrideInput(){
+  // 上書き入力があれば即座に日柱表示を更新
+  const ov = (document.getElementById('inp-pillar-override').value||'').trim();
+  if (ov.length >= 1 && '甲乙丙丁戊己庚辛壬癸'.includes(ov[0])) {
+    document.getElementById('po-auto-disp').textContent = ov;
+  } else if (ov.length === 0) {
+    // 空欄に戻したら自動計算値を再表示
+    const birth = document.getElementById('inp-birth').value;
+    const hour  = document.getElementById('inp-hour').value;
+    const min   = document.getElementById('inp-min').value;
+    if (birth) {
+      const p = calcPillarAuto(birth, hour, min);
+      document.getElementById('po-auto-disp').textContent = p.pillar;
+    }
+  }
+}
+
+// ═══════════════════════════
+// MAIN
 // ═══════════════════════════
 function runAnalysis(){
   const birth=document.getElementById('inp-birth').value;
@@ -555,10 +596,15 @@ function runAnalysis(){
     const sun=getSunSign(birth);
     const hour = document.getElementById('inp-hour').value;
     const min  = document.getElementById('inp-min').value;
-    const pilAuto=calcPillarAuto(birth, hour, min);
+    const pilAuto = calcPillarAuto(birth, hour, min);
     const py=getPY(birth);
-    // 手動上書きは廃止・自動計算のみ
-    const kanFinal=pilAuto.kan, pillarFinal=pilAuto.pillar;
+    // 上書き入力が有効なら優先する
+    const ovRaw = (document.getElementById('inp-pillar-override').value||'').trim();
+    let kanFinal = pilAuto.kan, pillarFinal = pilAuto.pillar;
+    if (ovRaw.length >= 1 && '甲乙丙丁戊己庚辛壬癸'.includes(ovRaw[0])) {
+      kanFinal    = ovRaw[0];
+      pillarFinal = ovRaw.slice(0, 2);
+    }
     const lpD=NUM[lp]||NUM[9];
     const zodD=ZODIAC[sun.sign]||{};
     const pilD=PILLAR[kanFinal]||{};
@@ -631,19 +677,24 @@ function runAnalysis(){
   },900);
 }
 
-// 生年月日入力時に自動計算値を即表示
+// 生年月日・時刻変更時にリアルタイム更新
 document.addEventListener('DOMContentLoaded',()=>{
   function updatePillarDisplay(){
     const birth = document.getElementById('inp-birth').value;
-    if (!birth) return;
+    if (!birth) { document.getElementById('po-auto-disp').textContent = '—'; return; }
     const hour = document.getElementById('inp-hour').value;
     const min  = document.getElementById('inp-min').value;
     const p = calcPillarAuto(birth, hour, min);
     document.getElementById('po-auto-disp').textContent = p.pillar;
   }
-  document.getElementById('inp-birth').addEventListener('change', updatePillarDisplay);
-  document.getElementById('inp-hour').addEventListener('change', updatePillarDisplay);
-  document.getElementById('inp-min').addEventListener('change', updatePillarDisplay);
+  // change と input 両方に対応
+  ['inp-birth','inp-hour','inp-min'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) {
+      el.addEventListener('change', updatePillarDisplay);
+      el.addEventListener('input',  updatePillarDisplay);
+    }
+  });
   document.getElementById('inp-birth').value = '';
 });
 </script>
